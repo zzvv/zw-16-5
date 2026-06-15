@@ -48,7 +48,7 @@ def create_wave(data: PickWaveCreate, db: Session = Depends(get_db), current_use
         status="pending",
     )
     db.add(wave)
-    db.commit()
+    db.flush()
 
     sku_items = {}
     for order in orders:
