@@ -186,6 +186,19 @@ CREATE TABLE IF NOT EXISTS stock_logs (
     FOREIGN KEY (operator_id) REFERENCES users(id)
 );
 
+CREATE TABLE IF NOT EXISTS operation_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    operation_type ENUM('inbound_create','inbound_receive','outbound_create','outbound_ship','inventory_move','pick_create','pick_start','pick_confirm') NOT NULL,
+    operator_id INT NOT NULL,
+    biz_no VARCHAR(50),
+    content TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_operation_type (operation_type),
+    INDEX idx_operator_id (operator_id),
+    INDEX idx_created_at (created_at),
+    FOREIGN KEY (operator_id) REFERENCES users(id)
+);
+
 -- Initial data
 INSERT INTO users (username, password_hash, real_name, phone, role) VALUES
 ('admin', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/X4.VTtYA.qGZvKG6G', '系统管理员', '13800138000', 'admin'),

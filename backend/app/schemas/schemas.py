@@ -333,3 +333,15 @@ class DashboardOut(BaseModel):
     zone_occupancy: List[ZoneOccupancy]
     expiry_warning: List[InventoryOut]
     low_stock: List[InventoryOut]
+
+class OperationLogOut(BaseModel):
+    id: int
+    operation_type: str
+    operator_id: int
+    biz_no: Optional[str] = None
+    content: str
+    created_at: datetime
+    operator: Optional[UserOut] = None
+
+    class Config:
+        from_attributes = True

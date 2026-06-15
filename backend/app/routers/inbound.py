@@ -2,8 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
+import json
 from app.core.database import get_db
-from app.models.models import InboundOrder, InboundItem, SKU, WarehouseArea, Inventory, StockLog
+from app.models.models import InboundOrder, InboundItem, SKU, WarehouseArea, Inventory, StockLog, OperationLog, OperationType
 from app.schemas.schemas import InboundOrderOut, InboundOrderCreate, InboundReceive
 from app.routers.auth import get_current_user, require_role
 
@@ -40,8 +41,7 @@ def create_inbound(data: InboundOrderCreate, db: Session = Depends(get_db), curr
         total_qty=sum(item.expected_qty for item in data.items),
     )
     db.add(order)
-    db.commit()
-    db.refresh(order)
+    db.flush()
 
     for item_data in data.items:
         item = InboundItem(
@@ -52,6 +52,20 @@ def create_inbound(data: InboundOrderCreate, db: Session = Depends(get_db), curr
             expiry_date=item_data.expiry_date,
         )
         db.add(item)
+
+    sku_names = []
+    for item_data in data.items:
+        sku = db.query(SKU).filter(SKU.id == item_data.sku_id).first()
+        sku_names.append(f"{sku.name if sku else 'SKU#' + str(item_data.sku_id)} x{item_data.expected_qty}")
+    content = f"创建入库单：单号[{order.order_no}]，类型[{data.order_type}]，供应商[{data.supplier or '-'}]，商品[{', '.join(sku_names)}]，共{order.total_qty}件"
+    log = OperationLog(
+        operation_type=OperationType.INBOUND_CREATE,
+        operator_id=current_user.id,
+        biz_no=order.order_no,
+        content=content,
+    )
+    db.add(log)
+
     db.commit()
     db.refresh(order)
     return order
@@ -121,5 +135,22 @@ def receive_inbound(order_id: int, items: List[InboundReceive], db: Session = De
 
     order.status = "completed"
     order.completed_at = datetime.now()
+
+    recv_details = []
+    for recv in items:
+        item = db.query(InboundItem).filter(InboundItem.id == recv.item_id, InboundItem.inbound_id == order_id).first()
+        if item:
+            sku = db.query(SKU).filter(SKU.id == item.sku_id).first()
+            loc = db.query(WarehouseArea).filter(WarehouseArea.id == recv.location_id).first()
+            recv_details.append(f"{sku.name if sku else 'SKU#' + str(item.sku_id)} x{recv.actual_qty} @ {loc.code if loc else '库位#' + str(recv.location_id)}[{recv.batch_no}]")
+    content = f"入库收货完成：单号[{order.order_no}]，{', '.join(recv_details)}"
+    log = OperationLog(
+        operation_type=OperationType.INBOUND_RECEIVE,
+        operator_id=current_user.id,
+        biz_no=order.order_no,
+        content=content,
+    )
+    db.add(log)
+
     db.commit()
     return {"message": "入库完成"}

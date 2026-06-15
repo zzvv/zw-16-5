@@ -5,7 +5,7 @@ from datetime import datetime
 from app.core.database import get_db
 from app.models.models import (
     PickWave, PickWaveItem, OutboundOrder, OutboundItem,
-    Inventory, SKU, WarehouseArea
+    Inventory, SKU, WarehouseArea, OperationLog, OperationType, User
 )
 from app.schemas.schemas import (
     PickWaveOut, PickWaveCreate, PickConfirm
@@ -88,6 +88,20 @@ def create_wave(data: PickWaveCreate, db: Session = Depends(get_db), current_use
 
     wave.total_skus = len(sku_items)
     wave.total_qty = total_qty
+
+    order_nos = [o.order_no for o in orders]
+    picker = db.query(User).filter(User.id == data.picker_id).first() if data.picker_id else None
+    content = f"创建拣货波次：波次号[{wave.wave_no}]，包含出库单[{', '.join(order_nos)}]，共{wave.total_orders}单/{wave.total_skus}个SKU/{wave.total_qty}件"
+    if picker:
+        content += f"，指派拣货员[{picker.real_name or picker.username}]"
+    log = OperationLog(
+        operation_type=OperationType.PICK_CREATE,
+        operator_id=current_user.id,
+        biz_no=wave.wave_no,
+        content=content,
+    )
+    db.add(log)
+
     db.commit()
     db.refresh(wave)
     return wave
@@ -108,6 +122,16 @@ def start_wave(wave_id: int, db: Session = Depends(get_db), current_user=Depends
         raise HTTPException(status_code=400, detail="波次已开始或已完成")
     wave.status = "picking"
     wave.started_at = datetime.now()
+
+    content = f"开始拣货：波次号[{wave.wave_no}]，共{wave.total_orders}单/{wave.total_skus}个SKU/{wave.total_qty}件"
+    log = OperationLog(
+        operation_type=OperationType.PICK_START,
+        operator_id=current_user.id,
+        biz_no=wave.wave_no,
+        content=content,
+    )
+    db.add(log)
+
     db.commit()
     return {"message": "波次已开始拣货"}
 
@@ -164,6 +188,29 @@ def confirm_pick(wave_id: int, items: List[PickConfirm], db: Session = Depends(g
             ob = item.outbound_item.order if item.outbound_item else None
             if ob and ob.status == "pending":
                 ob.status = "picked"
+
+    pick_details = []
+    total_picked = 0
+    for confirm in items:
+        pwi = db.query(PickWaveItem).filter(
+            PickWaveItem.id == confirm.item_id,
+            PickWaveItem.wave_id == wave_id,
+        ).first()
+        if pwi:
+            sku = db.query(SKU).filter(SKU.id == pwi.sku_id).first()
+            loc = db.query(WarehouseArea).filter(WarehouseArea.id == pwi.location_id).first()
+            pick_details.append(f"{sku.name if sku else 'SKU#' + str(pwi.sku_id)} x{confirm.picked_qty} @ {loc.code if loc else '库位#' + str(pwi.location_id)}")
+            total_picked += confirm.picked_qty
+    content = f"拣货确认：波次号[{wave.wave_no}]，{', '.join(pick_details)}，共{total_picked}件"
+    if all_picked:
+        content += "，波次已完成"
+    log = OperationLog(
+        operation_type=OperationType.PICK_CONFIRM,
+        operator_id=current_user.id,
+        biz_no=wave.wave_no,
+        content=content,
+    )
+    db.add(log)
 
     db.commit()
     return {"message": "拣货确认完成", "completed": all_picked}

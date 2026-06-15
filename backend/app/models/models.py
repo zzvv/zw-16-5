@@ -36,6 +36,16 @@ class PickStatus(str, enum.Enum):
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 
+class OperationType(str, enum.Enum):
+    INBOUND_CREATE = "inbound_create"
+    INBOUND_RECEIVE = "inbound_receive"
+    OUTBOUND_CREATE = "outbound_create"
+    OUTBOUND_SHIP = "outbound_ship"
+    INVENTORY_MOVE = "inventory_move"
+    PICK_CREATE = "pick_create"
+    PICK_START = "pick_start"
+    PICK_CONFIRM = "pick_confirm"
+
 class User(Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True, index=True)
@@ -218,4 +228,14 @@ class StockLog(Base):
     created_at = Column(DateTime, server_default=func.now())
     sku = relationship("SKU")
     location = relationship("WarehouseArea")
+    operator = relationship("User")
+
+class OperationLog(Base):
+    __tablename__ = "operation_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    operation_type = Column(Enum(OperationType), nullable=False, index=True)
+    operator_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    biz_no = Column(String(50), index=True)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, server_default=func.now(), index=True)
     operator = relationship("User")

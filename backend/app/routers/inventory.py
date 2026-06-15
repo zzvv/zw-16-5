@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime, timedelta
 from app.core.database import get_db
-from app.models.models import Inventory, SKU, WarehouseArea, StockLog
+from app.models.models import Inventory, SKU, WarehouseArea, StockLog, OperationLog, OperationType
 from app.schemas.schemas import InventoryOut, InventoryMove
 from app.routers.auth import get_current_user, require_role
 
@@ -77,6 +77,21 @@ def move_inventory(data: InventoryMove, db: Session = Depends(get_db), current_u
         change_qty=data.qty, before_qty=before_dest, after_qty=before_dest + data.qty,
         biz_type="move_in", biz_no="", operator_id=current_user.id,
     ))
+
+    sku = db.query(SKU).filter(SKU.id == data.sku_id).first()
+    from_loc = db.query(WarehouseArea).filter(WarehouseArea.id == data.from_location_id).first()
+    to_loc = db.query(WarehouseArea).filter(WarehouseArea.id == data.to_location_id).first()
+    content = f"移库操作：商品[{sku.name if sku else 'SKU#' + str(data.sku_id)}] x{data.qty}，批次[{data.batch_no}]，从[{from_loc.code if from_loc else '库位#' + str(data.from_location_id)}]移至[{to_loc.code if to_loc else '库位#' + str(data.to_location_id)}]"
+    if data.remark:
+        content += f"，备注：{data.remark}"
+    log = OperationLog(
+        operation_type=OperationType.INVENTORY_MOVE,
+        operator_id=current_user.id,
+        biz_no=None,
+        content=content,
+    )
+    db.add(log)
+
     db.commit()
     return {"message": "移库完成"}
 

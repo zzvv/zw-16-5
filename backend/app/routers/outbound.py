@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
 from app.core.database import get_db
-from app.models.models import OutboundOrder, OutboundItem, Inventory, StockLog
+from app.models.models import OutboundOrder, OutboundItem, Inventory, StockLog, SKU, OperationLog, OperationType
 from app.schemas.schemas import OutboundOrderOut, OutboundOrderCreate
 from app.routers.auth import get_current_user, require_role
 
@@ -41,11 +41,9 @@ def create_outbound(data: OutboundOrderCreate, db: Session = Depends(get_db), cu
         total_qty=sum(item.expected_qty for item in data.items),
     )
     db.add(order)
-    db.commit()
-    db.refresh(order)
+    db.flush()
 
     for item_data in data.items:
-        # Allocate inventory (FIFO by expiry)
         invs = db.query(Inventory).filter(
             Inventory.sku_id == item_data.sku_id,
             Inventory.available_qty > 0,
@@ -66,6 +64,20 @@ def create_outbound(data: OutboundOrderCreate, db: Session = Depends(get_db), cu
             expected_qty=item_data.expected_qty,
         )
         db.add(item)
+
+    sku_names = []
+    for item_data in data.items:
+        sku = db.query(SKU).filter(SKU.id == item_data.sku_id).first()
+        sku_names.append(f"{sku.name if sku else 'SKU#' + str(item_data.sku_id)} x{item_data.expected_qty}")
+    content = f"创建出库单：单号[{order.order_no}]，类型[{data.order_type}]，客户[{data.customer or '-'}]，商品[{', '.join(sku_names)}]，共{order.total_qty}件"
+    log = OperationLog(
+        operation_type=OperationType.OUTBOUND_CREATE,
+        operator_id=current_user.id,
+        biz_no=order.order_no,
+        content=content,
+    )
+    db.add(log)
+
     db.commit()
     db.refresh(order)
     return order
@@ -120,5 +132,19 @@ def ship_outbound(order_id: int, db: Session = Depends(get_db), current_user=Dep
 
     order.status = "completed"
     order.completed_at = datetime.now()
+
+    ship_details = []
+    for item in order.items:
+        sku = db.query(SKU).filter(SKU.id == item.sku_id).first()
+        ship_details.append(f"{sku.name if sku else 'SKU#' + str(item.sku_id)} x{item.actual_qty}")
+    content = f"出库发货完成：单号[{order.order_no}]，{', '.join(ship_details)}"
+    log = OperationLog(
+        operation_type=OperationType.OUTBOUND_SHIP,
+        operator_id=current_user.id,
+        biz_no=order.order_no,
+        content=content,
+    )
+    db.add(log)
+
     db.commit()
     return {"message": "出库完成"}
